@@ -18,17 +18,20 @@ package reactor.netty.resources;
 import java.net.SocketAddress;
 
 import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.Meter;
 import io.micrometer.core.instrument.Tags;
 import reactor.netty.Metrics;
 import reactor.pool.InstrumentedPool;
 
 import static reactor.netty.Metrics.ACTIVE_CONNECTIONS;
+import static reactor.netty.Metrics.ACTIVE_STREAMS;
 import static reactor.netty.Metrics.CONNECTION_PROVIDER_PREFIX;
 import static reactor.netty.Metrics.ID;
 import static reactor.netty.Metrics.IDLE_CONNECTIONS;
 import static reactor.netty.Metrics.MAX_CONNECTIONS;
 import static reactor.netty.Metrics.MAX_PENDING_CONNECTIONS;
 import static reactor.netty.Metrics.PENDING_CONNECTIONS;
+import static reactor.netty.Metrics.PENDING_STREAMS;
 import static reactor.netty.Metrics.NAME;
 import static reactor.netty.Metrics.REGISTRY;
 import static reactor.netty.Metrics.REMOTE_ADDRESS;
@@ -91,5 +94,21 @@ final class MicrometerPooledConnectionProviderMeterRegistrar {
 		     .description(MAX_PENDING_CONNECTIONS_DESCRIPTIONS)
 		     .tags(tags)
 		     .register(REGISTRY);
+	}
+
+	void deRegisterMetrics(String poolName, String id, SocketAddress remoteAddress) {
+		String addressAsString = Metrics.formatSocketAddress(remoteAddress);
+		Tags tags = Tags.of(ID, id, REMOTE_ADDRESS, addressAsString, NAME, poolName);
+
+		REGISTRY.remove(new Meter.Id(CONNECTION_PROVIDER_PREFIX + TOTAL_CONNECTIONS, tags, null, null, Meter.Type.GAUGE));
+		REGISTRY.remove(new Meter.Id(CONNECTION_PROVIDER_PREFIX + ACTIVE_CONNECTIONS, tags, null, null, Meter.Type.GAUGE));
+		REGISTRY.remove(new Meter.Id(CONNECTION_PROVIDER_PREFIX + IDLE_CONNECTIONS, tags, null, null, Meter.Type.GAUGE));
+		REGISTRY.remove(new Meter.Id(CONNECTION_PROVIDER_PREFIX + PENDING_CONNECTIONS, tags, null, null, Meter.Type.GAUGE));
+		REGISTRY.remove(new Meter.Id(CONNECTION_PROVIDER_PREFIX + MAX_CONNECTIONS, tags, null, null, Meter.Type.GAUGE));
+		REGISTRY.remove(new Meter.Id(CONNECTION_PROVIDER_PREFIX + MAX_PENDING_CONNECTIONS, tags, null, null, Meter.Type.GAUGE));
+		// reactor-netty-http's Http2ConnectionProvider registers these HTTP/2 stream gauges under the same tags
+		// but does not remove them on disposal, so remove them here (removing an absent meter is a no-op)
+		REGISTRY.remove(new Meter.Id(CONNECTION_PROVIDER_PREFIX + ACTIVE_STREAMS, tags, null, null, Meter.Type.GAUGE));
+		REGISTRY.remove(new Meter.Id(CONNECTION_PROVIDER_PREFIX + PENDING_STREAMS, tags, null, null, Meter.Type.GAUGE));
 	}
 }

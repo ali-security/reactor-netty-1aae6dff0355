@@ -15,13 +15,26 @@
  */
 package reactor.netty.http.client;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import reactor.netty.http.HttpResources;
+import reactor.netty.internal.shaded.reactor.pool.InstrumentedPool;
 import reactor.netty.resources.ConnectionProvider;
+import reactor.netty.resources.PooledConnectionProvider;
 
+import java.lang.reflect.Method;
+import java.net.InetSocketAddress;
+import java.net.SocketAddress;
 import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static reactor.netty.Metrics.ACTIVE_STREAMS;
+import static reactor.netty.Metrics.CONNECTION_PROVIDER_PREFIX;
+import static reactor.netty.Metrics.NAME;
+import static reactor.netty.Metrics.PENDING_STREAMS;
 import static reactor.netty.http.client.HttpConnectionProvider.HTTP2_CONNECTION_PROVIDER_FACTORY;
 
 /**
@@ -77,6 +90,43 @@ class HttpConnectionProviderTest {
 		finally {
 			provider.disposeLater()
 			        .block(Duration.ofSeconds(5));
+		}
+	}
+
+	@Test
+	void http2ConnectionProviderDeRegisterDefaultMetrics() throws Exception {
+		MeterRegistry registry = new SimpleMeterRegistry();
+		Metrics.addRegistry(registry);
+		ConnectionProvider parent = ConnectionProvider.create("http2ConnectionProviderDeRegisterDefaultMetrics", 1);
+		Http2ConnectionProvider provider = new Http2ConnectionProvider(parent);
+		try {
+			String poolName = "http2.http2ConnectionProviderDeRegisterDefaultMetrics";
+			assertThat(provider.name()).isEqualTo(poolName);
+
+			InetSocketAddress remoteAddress = InetSocketAddress.createUnresolved("localhost", 8080);
+			provider.registerDefaultMetrics("1", remoteAddress, Mockito.mock(InstrumentedPool.PoolMetrics.class));
+
+			assertThat(registry.find(CONNECTION_PROVIDER_PREFIX + ACTIVE_STREAMS).tags(NAME, poolName).gauge()).isNotNull();
+			assertThat(registry.find(CONNECTION_PROVIDER_PREFIX + PENDING_STREAMS).tags(NAME, poolName).gauge()).isNotNull();
+
+			// invoked when the HTTP/2 pool is disposed, the HTTP/2 specific metrics must be removed by the
+			// deregistration Http2ConnectionProvider inherits from reactor-netty-core's PooledConnectionProvider
+			Method deRegisterDefaultMetrics = PooledConnectionProvider.class
+					.getDeclaredMethod("deRegisterDefaultMetrics", String.class, SocketAddress.class);
+			deRegisterDefaultMetrics.setAccessible(true);
+			deRegisterDefaultMetrics.invoke(provider, "1", remoteAddress);
+
+			assertThat(registry.find(CONNECTION_PROVIDER_PREFIX + ACTIVE_STREAMS).tags(NAME, poolName).gauge()).isNull();
+			assertThat(registry.find(CONNECTION_PROVIDER_PREFIX + PENDING_STREAMS).tags(NAME, poolName).gauge()).isNull();
+		}
+		finally {
+			provider.disposeLater()
+			        .block(Duration.ofSeconds(5));
+			parent.disposeLater()
+			      .block(Duration.ofSeconds(5));
+			Metrics.removeRegistry(registry);
+			registry.clear();
+			registry.close();
 		}
 	}
 
